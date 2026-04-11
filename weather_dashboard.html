@@ -162,15 +162,17 @@
 
   /* ── Daily ── */
   .daily-list { display: flex; flex-direction: column; gap: 0; }
+  .day-item { border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .day-item:last-child { border-bottom: none; }
   .day-row {
     display: grid;
-    grid-template-columns: 100px 40px 1fr auto auto;
+    grid-template-columns: 100px 40px 1fr auto auto 20px;
     align-items: center; gap: 12px; padding: 14px 20px;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
     transition: background var(--transition);
+    cursor: pointer;
   }
-  .day-row:last-child { border-bottom: none; }
   .day-row:hover { background: var(--glass-hover); }
+  .day-item.open .day-row { background: var(--glass-hover); }
   .day-name { font-size: 0.9rem; font-weight: 500; }
   .day-icon { font-size: 1.5rem; text-align: center; }
   .day-bar-wrap { position: relative; height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; }
@@ -180,6 +182,31 @@
   .day-max { font-weight: 700; }
   .day-min { color: var(--text-dim); margin-left: 6px; }
   .day-precip-pct { font-size: 0.78rem; color: #90caf9; min-width: 36px; text-align: right; }
+  .day-expand {
+    font-size: 0.78rem; color: var(--text-dim);
+    text-align: center; transition: transform var(--transition), color var(--transition);
+  }
+  .day-item.open .day-expand { transform: rotate(90deg); color: var(--text); }
+  .day-details {
+    max-height: 0; opacity: 0; overflow: hidden;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px; padding: 0 20px;
+    transition: max-height 260ms ease, opacity 180ms ease, padding 220ms ease;
+  }
+  .day-item.open .day-details {
+    max-height: 180px; opacity: 1; padding: 0 20px 14px;
+  }
+  .day-detail-pill {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+  }
+  .day-detail-label {
+    font-size: 0.68rem; color: var(--text-dim);
+    text-transform: uppercase; letter-spacing: 0.7px;
+  }
+  .day-detail-value { font-size: 0.85rem; font-weight: 600; margin-top: 3px; }
 
   /* ── Chart ── */
   .chart-wrap { padding: 20px 20px 12px; }
@@ -304,8 +331,9 @@
     .hero-icon { font-size: 5rem; }
     .hero-grid { grid-template-columns: 1fr; }
     .hero-icon { text-align: left; }
-    .day-row { grid-template-columns: 80px 36px 1fr auto; }
+    .day-row { grid-template-columns: 80px 36px 1fr auto 18px; gap: 10px; }
     .day-precip-pct { display: none; }
+    .day-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>
 </head>
@@ -405,6 +433,7 @@ let configOpen = false;
 let chartMode = 'forecast'; // 'forecast' | 'past'
 let forecastDays = parseInt(localStorage.getItem('wdForecastDays') || '7');
 let chartMetric = localStorage.getItem('wdChartMetric') || 'temperature';
+let expandedDailyIdx = null;
 
 // ── Converters ─────────────────────────────────────────────────────────
 function toDisplay(f) { return unit === 'F' ? Math.round(f) : Math.round((f - 32) * 5/9); }
@@ -694,6 +723,13 @@ function setChartMetric(m) {
     if (entry) render(entry, activeCity);
   }
 }
+function toggleDayDetails(i) {
+  expandedDailyIdx = expandedDailyIdx === i ? null : i;
+  if (activeCity) {
+    const entry = weatherCache[`${activeCity.lat},${activeCity.lon}`];
+    if (entry) render(entry, activeCity);
+  }
+}
 
 // ── Sunrise arc SVG ───────────────────────────────────────────────────
 function buildSunArc(sunriseIso, sunsetIso, tz) {
@@ -859,6 +895,7 @@ function render({ data, aqiData }, city) {
   const todayIdx = d.time.findIndex(t => t === todayStr);
   const dStart   = todayIdx < 0 ? 0 : todayIdx;
   const daysToShow = Math.min(forecastDays, d.time.length - dStart);
+  if (expandedDailyIdx !== null && expandedDailyIdx >= daysToShow) expandedDailyIdx = null;
   const allMax = d.temperature_2m_max.slice(dStart, dStart + daysToShow);
   const allMin = d.temperature_2m_min.slice(dStart, dStart + daysToShow);
   const absMax = Math.max(...allMax);
@@ -874,16 +911,48 @@ function render({ data, aqiData }, city) {
     const label = i === 0 ? 'Today' : formatDay(t, tz);
     const barL  = ((mn2 - absMin) / range * 100).toFixed(1);
     const barW  = ((mx - mn2)     / range * 100).toFixed(1);
-    return `<div class="day-row">
-      <div class="day-name">${label}</div>
-      <div class="day-icon">${info.icon}</div>
-      <div class="day-bar-wrap">
-        <div class="day-bar" style="left:${barL}%;width:${barW}%"></div>
+    const isOpen = expandedDailyIdx === i;
+    const detailPrecip = d.precipitation_sum?.[di] ?? 0;
+    const detailWind = d.wind_speed_10m_max?.[di] ?? 0;
+    const detailUv = Math.round(d.uv_index_max?.[di] ?? 0);
+    const detailFeels = d.apparent_temperature_max?.[di] ?? mx;
+    const detailSunrise = d.sunrise?.[di]
+      ? new Date(d.sunrise[di]).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit', timeZone: tz })
+      : '—';
+    const detailSunset = d.sunset?.[di]
+      ? new Date(d.sunset[di]).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit', timeZone: tz })
+      : '—';
+    const precipText = unit === 'F'
+      ? `${detailPrecip.toFixed(2)} in`
+      : `${(detailPrecip * 25.4).toFixed(1)} mm`;
+    const windText = `${Math.round(unit === 'F' ? detailWind : detailWind * 1.60934)} ${unit === 'F' ? 'mph' : 'km/h'}`;
+    return `<div class="day-item${isOpen ? ' open' : ''}">
+      <div class="day-row"
+           role="button"
+           tabindex="0"
+           aria-expanded="${isOpen ? 'true' : 'false'}"
+           aria-label="${esc(label)} details"
+           onclick="toggleDayDetails(${i})"
+           onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleDayDetails(${i});}">
+        <div class="day-name">${label}</div>
+        <div class="day-icon">${info.icon}</div>
+        <div class="day-bar-wrap">
+          <div class="day-bar" style="left:${barL}%;width:${barW}%"></div>
+        </div>
+        <div class="day-precip-pct">${prec >= 10 ? `💧${prec}%` : ''}</div>
+        <div class="day-temps">
+          <span class="day-max">${toDisplay(mx)}°</span>
+          <span class="day-min">${toDisplay(mn2)}°</span>
+        </div>
+        <div class="day-expand">▸</div>
       </div>
-      <div class="day-precip-pct">${prec >= 10 ? `💧${prec}%` : ''}</div>
-      <div class="day-temps">
-        <span class="day-max">${toDisplay(mx)}°</span>
-        <span class="day-min">${toDisplay(mn2)}°</span>
+      <div class="day-details">
+        <div class="day-detail-pill"><div class="day-detail-label">Condition</div><div class="day-detail-value">${esc(info.label)}</div></div>
+        <div class="day-detail-pill"><div class="day-detail-label">Feels Max</div><div class="day-detail-value">${toDisplay(detailFeels)}°</div></div>
+        <div class="day-detail-pill"><div class="day-detail-label">Precip Total</div><div class="day-detail-value">${precipText}</div></div>
+        <div class="day-detail-pill"><div class="day-detail-label">Wind Max</div><div class="day-detail-value">${windText}</div></div>
+        <div class="day-detail-pill"><div class="day-detail-label">UV Max</div><div class="day-detail-value">${detailUv}</div></div>
+        <div class="day-detail-pill"><div class="day-detail-label">Sun</div><div class="day-detail-value">${esc(detailSunrise)} - ${esc(detailSunset)}</div></div>
       </div>
     </div>`;
   }).join('');
@@ -1052,6 +1121,7 @@ function render({ data, aqiData }, city) {
 // ── Load city ──────────────────────────────────────────────────────────
 async function loadCity(city) {
   activeCity = city;
+  expandedDailyIdx = null;
   renderSavedPills();
 
   document.getElementById('content').innerHTML =
