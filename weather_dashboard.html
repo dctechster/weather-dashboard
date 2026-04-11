@@ -434,6 +434,8 @@ let chartMode = 'forecast'; // 'forecast' | 'past'
 let forecastDays = parseInt(localStorage.getItem('wdForecastDays') || '7');
 let chartMetric = localStorage.getItem('wdChartMetric') || 'temperature';
 let expandedDailyIdx = null;
+const CITY_COORD_TOLERANCE = 0.01;
+let resizeTimer = null;
 
 // ── Converters ─────────────────────────────────────────────────────────
 function toDisplay(f) { return unit === 'F' ? Math.round(f) : Math.round((f - 32) * 5/9); }
@@ -457,6 +459,14 @@ function formatDay(isoStr, tz, short=true) {
 }
 function nowInTz(tz) {
   return new Date(new Date().toLocaleString('en-US', { timeZone: tz }));
+}
+function sameCoords(aLat, aLon, bLat, bLon) {
+  return Math.abs(aLat - bLat) < CITY_COORD_TOLERANCE && Math.abs(aLon - bLon) < CITY_COORD_TOLERANCE;
+}
+function rerenderActiveFromCache() {
+  if (!activeCity) return;
+  const entry = weatherCache[`${activeCity.lat},${activeCity.lon}`];
+  if (entry) render(entry, activeCity);
 }
 
 // ── Background class ───────────────────────────────────────────────────
@@ -628,8 +638,8 @@ async function detectLocation() {
       const tz      = wx.timezone || 'UTC';
 
       const city = { name, admin1, country, lat, lon, tz };
-      saveCity(city);
-      loadCity(city);
+      const canonicalCity = saveCity(city);
+      loadCity(canonicalCity);
     } catch(e) {
       alert('Could not determine your location. Please try again.');
     } finally {
@@ -1130,7 +1140,6 @@ async function loadCity(city) {
   try {
     const entry = await fetchWeather(city.lat, city.lon, city.tz);
     render(entry, city);
-    // Re-render chart on resize for responsiveness
   } catch(e) {
     document.getElementById('content').innerHTML =
       `<div class="card"><div class="state-msg">⚠️ Could not load weather data.<br><small>${e.message}</small></div></div>`;
@@ -1139,23 +1148,24 @@ async function loadCity(city) {
 
 // ── Saved cities ───────────────────────────────────────────────────────
 function saveCity(city) {
-  if (!savedCities.find(c => c.lat === city.lat && c.lon === city.lon)) {
-    savedCities.push(city);
-    localStorage.setItem('wdCities', JSON.stringify(savedCities));
-  }
+  const existing = savedCities.find(c => sameCoords(c.lat, c.lon, city.lat, city.lon));
+  if (existing) return existing;
+  savedCities.push(city);
+  localStorage.setItem('wdCities', JSON.stringify(savedCities));
+  return city;
 }
 function removeCity(lat, lon) {
-  savedCities = savedCities.filter(c => !(c.lat === lat && c.lon === lon));
+  savedCities = savedCities.filter(c => !sameCoords(c.lat, c.lon, lat, lon));
   localStorage.setItem('wdCities', JSON.stringify(savedCities));
   renderSavedPills();
-  if (activeCity?.lat === lat && activeCity?.lon === lon) {
+  if (activeCity && sameCoords(activeCity.lat, activeCity.lon, lat, lon)) {
     if (savedCities.length) loadCity(savedCities[0]);
   }
 }
 function renderSavedPills() {
   const el = document.getElementById('savedCities');
   el.innerHTML = savedCities.map((c, idx) => {
-    const active = activeCity?.lat === c.lat && activeCity?.lon === c.lon;
+    const active = activeCity ? sameCoords(activeCity.lat, activeCity.lon, c.lat, c.lon) : false;
     return `<div class="city-pill${active?' active':''}" data-idx="${idx}">
       ${esc(c.name)}${c.admin1 ? ', '+esc(c.admin1) : ''}${c.country ? ', '+esc(c.country) : ''}
       <span class="city-pill-del" data-del-idx="${idx}">✕</span>
@@ -1227,8 +1237,8 @@ function pickResult(r) {
     lon:     r.longitude,
     tz:      r.timezone || 'UTC',
   };
-  saveCity(city);
-  loadCity(city);
+  const canonicalCity = saveCity(city);
+  loadCity(canonicalCity);
 }
 
 async function doSearch() {
@@ -1267,6 +1277,11 @@ function setUnit(u) {
     ];
     localStorage.setItem('wdCities', JSON.stringify(savedCities));
   }
+
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => rerenderActiveFromCache(), 180);
+  });
 
   renderSavedPills();
   loadCity(savedCities[0]);

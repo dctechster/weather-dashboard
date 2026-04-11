@@ -1,5 +1,51 @@
 # Weather Dashboard — Changelog
 
+## 2026-04-10 (4)
+
+### Fixed
+
+#### #4 — Debounced chart rerender on window resize
+Added a window `resize` listener that debounces rerenders (`180ms`) and redraws
+from in-memory cache for the active city. This keeps chart layout aligned when
+the viewport changes size without making additional network requests.
+
+Implementation notes:
+- Added `resizeTimer` state and `rerenderActiveFromCache()` helper.
+- Registered `window.addEventListener('resize', ...)` during init.
+- Removed the stale comment that implied resize rerendering existed.
+
+#### #5 — Coordinate-tolerant city deduplication
+Updated saved-city deduplication to compare coordinates with a tolerance of
+`0.01` degrees instead of exact float equality, preventing near-duplicate city
+entries returned by geocoding.
+
+Implementation notes:
+- Added `CITY_COORD_TOLERANCE` and `sameCoords(...)`.
+- Updated `saveCity(...)` to return the canonical existing/new city record.
+- Updated search and geolocation flows to load the canonical city object.
+- Updated remove/active-pill matching to use tolerance-based comparisons.
+
+## 2026-04-10 (3)
+
+### Added
+
+#### Expandable daily forecast rows
+The Daily Forecast section now supports tap/click expansion for each day row.
+Selecting a row reveals an inline detail panel with:
+- Condition
+- Feels-like max temperature
+- Total precipitation
+- Max wind
+- Max UV
+- Sunrise and sunset times
+
+Implementation notes:
+- Added `expandedDailyIdx` state and `toggleDayDetails(i)` handler.
+- Added keyboard accessibility on day rows (`Enter`/`Space` toggles).
+- Added animated expand/collapse styling for better mobile interaction.
+- Expanded state resets when switching cities and auto-collapses if the
+  visible forecast-day count becomes smaller than the expanded index.
+
 ## 2026-03-21 (2)
 
 ### Added
