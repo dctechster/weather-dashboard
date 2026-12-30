@@ -29,6 +29,15 @@ A single-file, no-build weather dashboard built with vanilla HTML, CSS, and Java
 ### Configuration
 Click **Configure** to toggle any section or data point on or off. Preferences are saved to `localStorage` and persist across sessions. Turning off Detail Cards and enabling the same metrics in the Main Card produces a lean, single-card layout.
 
+## Install on Your Phone
+
+Open **https://dctechster.github.io/weather-dashboard/** on your phone, then:
+
+- **iPhone / iPad:** in Safari, tap **Share**, then **Add to Home Screen**
+- **Android:** in Chrome, open the **⋮** menu, then tap **Install app** or **Add to Home screen**
+
+The app opens full screen with its own icon and updates itself. It opens without a connection, but needs one to load weather.
+
 ## Getting Started
 
 No installation or build step needed.
@@ -55,7 +64,11 @@ All APIs are free and require no authentication.
 | File | Purpose |
 |------|---------|
 | `weather_dashboard.html` | The entire application |
-| `weather-icon.svg` | Browser tab favicon and touch icon |
+| `index.html` | Sends the short site address to the app |
+| `manifest.webmanifest` | Name, colors and icons for the installed app |
+| `service-worker.js` | Lets the installed app open offline |
+| `icons/` | Home screen icons |
+| `weather-icon.svg` | Browser tab favicon |
 | `CHANGELOG.md` | Version history |
 | `BACKLOG.md` | Known issues and planned improvements |
 

@@ -1,5 +1,30 @@
 # Weather Dashboard — Changelog
 
+## 2026-12-29 (3)
+
+### Added
+
+#### Installable on phones
+The dashboard can be added to the home screen on iPhone and Android. It gets its own icon,
+opens full screen, and opens without a connection. Weather still needs a connection; if it
+can't be reached, the page says so and retries by itself.
+
+Implementation notes:
+- Added `manifest.webmanifest`, PNG icons in `icons/`, and `index.html` for the short address.
+- `service-worker.js` caches the app's own files only and tries the network first, so
+  updates arrive the next time the app is opened. Weather data is never stored.
+- The service worker is skipped when the page is opened as a local file.
+
+### Fixed
+
+#### Chart labels unreadable on phones
+The chart was drawn 1000 units wide and shrunk to fit, which made its labels tiny. It is now
+drawn at the screen's width, with fewer labels on narrow screens.
+
+#### Small touch targets
+City remove buttons are larger on touch screens, and iPhones no longer zoom in when the
+search box is tapped.
+
 ## 2026-12-29 (2)
 
 ### Added
