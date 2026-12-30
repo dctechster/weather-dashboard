@@ -75,6 +75,8 @@
     background: rgba(20,30,60,0.95); backdrop-filter: blur(20px);
     border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
     overflow: hidden; display: none;
+    /* Always a dark panel, so keep light text even when the snow theme darkens it */
+    color: #fff; --text-dim: rgba(255,255,255,0.65);
   }
   .autocomplete.open { display: block; }
   .autocomplete-item {
@@ -444,9 +446,8 @@ function windDir(deg) {
   const dirs = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
   return dirs[Math.round(deg / 22.5) % 16];
 }
-function formatHour(isoStr, tz) {
-  const d = new Date(isoStr);
-  return d.toLocaleTimeString('en-US', { hour:'numeric', hour12:true, timeZone: tz }).replace(' ','');
+function formatHour(isoStr) {
+  return parseCityTime(isoStr).toLocaleTimeString('en-US', { hour:'numeric', hour12:true, timeZone:'UTC' }).replace(' ','');
 }
 function formatDay(isoStr, tz, short=true) {
   // The API returns dates already in the city's local timezone (e.g. "2026-04-02").
@@ -457,8 +458,17 @@ function formatDay(isoStr, tz, short=true) {
   const daysL = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   return short ? days[d.getDay()] : daysL[d.getDay()];
 }
+// City-local times are held as Dates whose *UTC* fields carry the city's wall clock, so the
+// browser's own timezone (and its DST changes) never leaks in. Always format with timeZone 'UTC'.
+function parseCityTime(isoStr) {
+  return new Date(isoStr + 'Z'); // API times are already city-local, e.g. "2026-04-02T06:30"
+}
 function nowInTz(tz) {
-  return new Date(new Date().toLocaleString('en-US', { timeZone: tz }));
+  // sv-SE formats as "YYYY-MM-DD HH:MM:SS"
+  return parseCityTime(new Date().toLocaleString('sv-SE', { timeZone: tz }).replace(' ', 'T'));
+}
+function formatTime(isoStr) {
+  return parseCityTime(isoStr).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit', timeZone:'UTC' });
 }
 function sameCoords(aLat, aLon, bLat, bLon) {
   return Math.abs(aLat - bLat) < CITY_COORD_TOLERANCE && Math.abs(aLon - bLon) < CITY_COORD_TOLERANCE;
@@ -472,8 +482,8 @@ function rerenderActiveFromCache() {
 // ── Background class ───────────────────────────────────────────────────
 function setBg(group, sunrise, sunset, tz) {
   const now = nowInTz(tz);
-  const sr  = sunrise ? new Date(sunrise) : null;
-  const ss  = sunset  ? new Date(sunset)  : null;
+  const sr  = sunrise ? parseCityTime(sunrise) : null;
+  const ss  = sunset  ? parseCityTime(sunset)  : null;
   const isDay = sr && ss ? (now >= sr && now <= ss) : true;
 
   const map = {
@@ -536,7 +546,9 @@ async function fetchWeather(lat, lon, tz) {
     `&current=us_aqi,pm2_5,pm10&timezone=${encodeURIComponent(tz)}`;
 
   const [wxRes, aqRes] = await Promise.all([fetch(wxUrl), fetch(aqUrl).catch(()=>null)]);
-  const data    = await wxRes.json();
+  const data    = await wxRes.json().catch(()=>null);
+  // Throw before caching, so a failed request can be retried straight away
+  if (!wxRes.ok || !data?.current) throw new Error(data?.reason || `Weather service error (HTTP ${wxRes.status})`);
   const aqiData = aqRes ? await aqRes.json().catch(()=>null) : null;
 
   const entry = { data, aqiData, ts: Date.now() };
@@ -548,7 +560,7 @@ async function fetchWeather(lat, lon, tz) {
 function buildChart(hours, values, tz, mode = 'forecast', labelFn = v => `${toDisplay(v)}°`) {
   const W = 1000, H = 120, pad = 36;
   const now = nowInTz(tz);
-  const nowIdx = hours.findIndex(h => new Date(h) >= now);
+  const nowIdx = hours.findIndex(h => parseCityTime(h) >= now);
   let slice;
   if (mode === 'past') {
     const end   = nowIdx < 0 ? hours.length : nowIdx;
@@ -575,7 +587,7 @@ function buildChart(hours, values, tz, mode = 'forecast', labelFn = v => `${toDi
   // Pick ~6 label positions
   const step = Math.max(1, Math.round(n/6));
   const labels = slice.hours
-    .map((h,i) => ({ i, label: formatHour(h, tz), value: slice.values[i] }))
+    .map((h,i) => ({ i, label: formatHour(h), value: slice.values[i] }))
     .filter((_,i) => i % step === 0 || i === n-1);
 
   const gridLines = [0.25, 0.5, 0.75].map(f => {
@@ -745,17 +757,13 @@ function toggleDayDetails(i) {
 function buildSunArc(sunriseIso, sunsetIso, tz) {
   if (!sunriseIso || !sunsetIso) return '';
   const now     = nowInTz(tz);
-  const sr      = new Date(sunriseIso);
-  const ss      = new Date(sunsetIso);
+  const sr      = parseCityTime(sunriseIso);
+  const ss      = parseCityTime(sunsetIso);
   const total   = ss - sr;
   const elapsed = now - sr;
   let t = total > 0 ? elapsed / total : 0;
   t = Math.max(0, Math.min(1, t));
   const isDay = elapsed >= 0 && elapsed <= total;
-
-  const fmt = iso => new Date(iso).toLocaleTimeString('en-US', {
-    hour: 'numeric', minute: '2-digit', timeZone: tz
-  });
 
   // Layout: wide viewBox, horizon at cy, arc peaks at cy-ry
   const W = 400, H = 104;
@@ -783,9 +791,9 @@ function buildSunArc(sunriseIso, sunsetIso, tz) {
     <circle cx="${x2}" cy="${cy}" r="4" fill="rgba(255,100,50,0.9)"/>
     ${sunEl}
     <text x="${x1}" y="${cy + 15}" fill="rgba(255,255,255,0.5)"  font-size="10" text-anchor="middle" font-family="inherit">Sunrise</text>
-    <text x="${x1}" y="${cy + 28}" fill="rgba(255,255,255,0.85)" font-size="11" text-anchor="middle" font-family="inherit" font-weight="500">${esc(fmt(sunriseIso))}</text>
+    <text x="${x1}" y="${cy + 28}" fill="rgba(255,255,255,0.85)" font-size="11" text-anchor="middle" font-family="inherit" font-weight="500">${esc(formatTime(sunriseIso))}</text>
     <text x="${x2}" y="${cy + 15}" fill="rgba(255,255,255,0.5)"  font-size="10" text-anchor="middle" font-family="inherit">Sunset</text>
-    <text x="${x2}" y="${cy + 28}" fill="rgba(255,255,255,0.85)" font-size="11" text-anchor="middle" font-family="inherit" font-weight="500">${esc(fmt(sunsetIso))}</text>
+    <text x="${x2}" y="${cy + 28}" fill="rgba(255,255,255,0.85)" font-size="11" text-anchor="middle" font-family="inherit" font-weight="500">${esc(formatTime(sunsetIso))}</text>
   </svg>`;
 }
 
@@ -845,23 +853,30 @@ function render({ data, aqiData }, city) {
   const tz = data.timezone;
 
   const cur = wmo(c.weather_code);
-  setBg(cur.group, d.sunrise?.[0], d.sunset?.[0], tz);
 
   // Current time in city timezone
   const localNow = nowInTz(tz);
+
+  // Today's index in the daily arrays (API uses past_days=1, so index 0 is yesterday)
+  const todayStr = localNow.toISOString().slice(0, 10); // YYYY-MM-DD
+  const todayIdx = d.time.findIndex(t => t === todayStr);
+  const dStart   = todayIdx < 0 ? 0 : todayIdx;
+
+  setBg(cur.group, d.sunrise?.[dStart], d.sunset?.[dStart], tz);
+
   const dateStr = localNow.toLocaleDateString('en-US', {
-    weekday:'long', month:'long', day:'numeric', year:'numeric', timeZone: tz
+    weekday:'long', month:'long', day:'numeric', year:'numeric', timeZone:'UTC'
   });
   const timeStr = localNow.toLocaleTimeString('en-US', {
-    hour:'2-digit', minute:'2-digit', timeZone: tz
+    hour:'2-digit', minute:'2-digit', timeZone:'UTC'
   });
 
   // Sunrise / sunset
-  const srStr = d.sunrise?.[0]
-    ? new Date(d.sunrise[0]).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:tz})
+  const srStr = d.sunrise?.[dStart]
+    ? formatTime(d.sunrise[dStart])
     : '—';
-  const ssStr = d.sunset?.[0]
-    ? new Date(d.sunset[0]).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:tz})
+  const ssStr = d.sunset?.[dStart]
+    ? formatTime(d.sunset[dStart])
     : '—';
 
   // Pressure trend (just display value)
@@ -882,7 +897,7 @@ function render({ data, aqiData }, city) {
 
   // Hourly — find current index
   const nowHour = nowInTz(tz);
-  const hIdx    = h.time.findIndex(t => new Date(t) >= nowHour);
+  const hIdx    = h.time.findIndex(t => parseCityTime(t) >= nowHour);
   const hStart  = hIdx < 0 ? 0 : hIdx;
 
   const hourlyHtml = h.time.slice(hStart, hStart + 24).map((t, i) => {
@@ -891,7 +906,7 @@ function render({ data, aqiData }, city) {
     const prec  = h.precipitation_probability[idx] ?? 0;
     const code  = h.weather_code[idx];
     const info  = wmo(code);
-    const label = i === 0 ? 'Now' : formatHour(t, tz);
+    const label = i === 0 ? 'Now' : formatHour(t);
     return `<div class="hour-item${i===0?' now':''}">
       <div class="hour-time">${label}</div>
       <div class="hour-icon">${info.icon}</div>
@@ -900,10 +915,7 @@ function render({ data, aqiData }, city) {
     </div>`;
   }).join('');
 
-  // Daily — find today's index (API uses past_days=1, so index 0 is yesterday)
-  const todayStr = localNow.toLocaleDateString('en-CA', { timeZone: tz }); // YYYY-MM-DD
-  const todayIdx = d.time.findIndex(t => t === todayStr);
-  const dStart   = todayIdx < 0 ? 0 : todayIdx;
+  // Daily
   const daysToShow = Math.min(forecastDays, d.time.length - dStart);
   if (expandedDailyIdx !== null && expandedDailyIdx >= daysToShow) expandedDailyIdx = null;
   const allMax = d.temperature_2m_max.slice(dStart, dStart + daysToShow);
@@ -927,10 +939,10 @@ function render({ data, aqiData }, city) {
     const detailUv = Math.round(d.uv_index_max?.[di] ?? 0);
     const detailFeels = d.apparent_temperature_max?.[di] ?? mx;
     const detailSunrise = d.sunrise?.[di]
-      ? new Date(d.sunrise[di]).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit', timeZone: tz })
+      ? formatTime(d.sunrise[di])
       : '—';
     const detailSunset = d.sunset?.[di]
-      ? new Date(d.sunset[di]).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit', timeZone: tz })
+      ? formatTime(d.sunset[di])
       : '—';
     const precipText = unit === 'F'
       ? `${detailPrecip.toFixed(2)} in`
@@ -1129,7 +1141,9 @@ function render({ data, aqiData }, city) {
 }
 
 // ── Load city ──────────────────────────────────────────────────────────
+let loadSeq = 0; // identifies the latest loadCity() call; older responses are ignored
 async function loadCity(city) {
+  const seq = ++loadSeq;
   activeCity = city;
   expandedDailyIdx = null;
   renderSavedPills();
@@ -1139,10 +1153,12 @@ async function loadCity(city) {
 
   try {
     const entry = await fetchWeather(city.lat, city.lon, city.tz);
+    if (seq !== loadSeq) return;
     render(entry, city);
   } catch(e) {
+    if (seq !== loadSeq) return;
     document.getElementById('content').innerHTML =
-      `<div class="card"><div class="state-msg">⚠️ Could not load weather data.<br><small>${e.message}</small></div></div>`;
+      `<div class="card"><div class="state-msg">⚠️ Could not load weather data.<br><small>${esc(e.message)}</small></div></div>`;
   }
 }
 
@@ -1211,8 +1227,8 @@ async function runAutocomplete(q) {
     if (!results.length) { acDiv.classList.remove('open'); return; }
     acDiv.innerHTML = results.map((r,i) =>
       `<div class="autocomplete-item" data-idx="${i}">
-        <strong>${r.name}</strong>
-        <div class="sub">${[r.admin1, r.country].filter(Boolean).join(', ')}</div>
+        <strong>${esc(r.name)}</strong>
+        <div class="sub">${esc([r.admin1, r.country].filter(Boolean).join(', '))}</div>
       </div>`
     ).join('');
     acDiv._results = results;

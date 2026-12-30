@@ -1,5 +1,19 @@
 # Weather Dashboard — Changelog
 
+## 2026-12-30
+
+### Fixed
+
+- **City times:** API times are already city-local but were converted again, giving wrong
+  clocks, sunrise/sunset, hourly labels and "Today" outside the browser's timezone.
+- **Night background on clear days:** the background and main card used yesterday's
+  sunrise/sunset; they now use today's.
+- **Failed requests cached:** error responses are no longer cached for 10 minutes, and the
+  API's reason is shown.
+- **City switching race:** a slow response can no longer overwrite a newer selection.
+- **Autocomplete escaping:** city names from the geocoding API are now HTML-escaped.
+- **Autocomplete in snow theme:** suggestions are readable again.
+
 ## 2026-04-10 (4)
 
 ### Fixed
