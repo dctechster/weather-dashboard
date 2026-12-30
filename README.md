@@ -2,7 +2,7 @@
 
 A single-file, no-build weather dashboard built with vanilla HTML, CSS, and JavaScript. No API key required.
 
-<img width="600" alt="Weather Dashboard showing current conditions, hourly forecast and 7-day forecast" src="WeatherDashboard-Main.png" />
+<img width="600" alt="Weather Dashboard showing saved cities, current conditions and hourly forecast" src="WeatherDashboard-Main.png" />
 
 ## Features
 
