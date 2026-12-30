@@ -83,6 +83,7 @@
     padding: 10px 16px; cursor: pointer; font-size: 0.9rem;
     transition: background var(--transition);
   }
+  .autocomplete-msg { padding: 10px 16px; font-size: 0.9rem; }
   .autocomplete-item:hover { background: var(--glass-hover); }
   .autocomplete-item .sub { font-size: 0.78rem; color: var(--text-dim); margin-top: 2px; }
 
@@ -247,6 +248,10 @@
   }
   .city-pill:hover { background: var(--glass-hover); }
   .city-pill.active { background: rgba(255,255,255,0.3); border-color: rgba(255,255,255,0.5); }
+  .city-pill-name, .city-pill-del {
+    background: none; border: none; color: inherit; font-family: inherit;
+  }
+  .city-pill-name { font-size: inherit; padding: 0; cursor: pointer; }
   .city-pill-del {
     font-size: 0.7rem; opacity: 0.5; cursor: pointer; line-height: 1;
     padding: 2px; border-radius: 50%; transition: opacity var(--transition);
@@ -346,8 +351,8 @@
   <div class="header">
     <h1>⛅ <span>Weather</span> Dashboard</h1>
     <div class="search-wrap">
-      <input id="searchInput" type="text" placeholder="Search city…" autocomplete="off" spellcheck="false">
-      <button class="search-btn" onclick="doSearch()">🔍</button>
+      <input id="searchInput" type="text" placeholder="Search city…" aria-label="Search city" autocomplete="off" spellcheck="false">
+      <button class="search-btn" id="searchBtn" aria-label="Search" onclick="doSearch()">🔍</button>
       <div class="autocomplete" id="autocomplete"></div>
     </div>
     <div class="unit-toggle">
@@ -414,8 +419,15 @@ function esc(s) {
 }
 
 // ── State ──────────────────────────────────────────────────────────────
-let unit = localStorage.getItem('wdUnit') || 'F';
-let savedCities = JSON.parse(localStorage.getItem('wdCities') || '[]');
+function readStored(key) {
+  try { return JSON.parse(localStorage.getItem(key)); }
+  catch { return null; } // corrupted value: treat as not set
+}
+let unit = localStorage.getItem('wdUnit') === 'C' ? 'C' : 'F';
+const storedCities = readStored('wdCities');
+let savedCities = Array.isArray(storedCities)
+  ? storedCities.filter(c => c && c.name && Number.isFinite(c.lat) && Number.isFinite(c.lon))
+  : null; // null = never saved, or unreadable: init() fills in the defaults
 // [{name, lat, lon, country, tz}]
 let activeCity = null;
 let weatherCache = {}; // key: "lat,lon" → {data, aqiData, ts}
@@ -430,10 +442,10 @@ const CONFIG_DEFAULTS = {
   showHeroVisibility: false, showHeroUV: false, showHeroPrecip: false,
   showHeroAQI: false,
 };
-let config = { ...CONFIG_DEFAULTS, ...JSON.parse(localStorage.getItem('wdConfig') || '{}') };
+let config = { ...CONFIG_DEFAULTS, ...readStored('wdConfig') };
 let configOpen = false;
 let chartMode = 'forecast'; // 'forecast' | 'past'
-let forecastDays = parseInt(localStorage.getItem('wdForecastDays') || '7');
+let forecastDays = localStorage.getItem('wdForecastDays') === '14' ? 14 : 7;
 let chartMetric = localStorage.getItem('wdChartMetric') || 'temperature';
 let expandedDailyIdx = null;
 const CITY_COORD_TOLERANCE = 0.01;
@@ -472,6 +484,14 @@ function formatTime(isoStr) {
 }
 function sameCoords(aLat, aLon, bLat, bLon) {
   return Math.abs(aLat - bLat) < CITY_COORD_TOLERANCE && Math.abs(aLon - bLon) < CITY_COORD_TOLERANCE;
+}
+// Replace an element's HTML without losing keyboard focus on the control that was in use
+function setHtmlKeepFocus(el, html) {
+  const keyOf = n => n.getAttribute('data-focus') || n.getAttribute('onclick');
+  const key = el.contains(document.activeElement) ? keyOf(document.activeElement) : null;
+  el.innerHTML = html;
+  if (!key) return;
+  [...el.querySelectorAll('[data-focus],[onclick]')].find(n => keyOf(n) === key)?.focus({ preventScroll: true });
 }
 function rerenderActiveFromCache() {
   if (!activeCity) return;
@@ -519,6 +539,7 @@ function uvLabel(v) {
 async function geocode(q) {
   const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`;
   const r = await fetch(url);
+  if (!r.ok) throw new Error(`City search error (HTTP ${r.status})`);
   const j = await r.json();
   return j.results || [];
 }
@@ -639,15 +660,16 @@ async function detectLocation() {
     try {
       const [geoRes, wxRes] = await Promise.all([
         fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`),
-        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m&timezone=auto`)
+        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m&timezone=auto`).catch(()=>null)
       ]);
       const geo = await geoRes.json();
-      const wx  = await wxRes.json();
+      const wx  = await wxRes?.json().catch(()=>null);
 
       const name    = geo.city || geo.locality || 'My Location';
       const admin1  = geo.principalSubdivision || '';
       const country = geo.countryCode || '';
-      const tz      = wx.timezone || 'UTC';
+      // The city is where the user is, so the browser's timezone is a sound fallback
+      const tz      = wx?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
       const city = { name, admin1, country, lat, lon, tz };
       const canonicalCity = saveCity(city);
@@ -692,7 +714,7 @@ function renderConfigPanel() {
   const makeToggles = keys => keys.map(k =>
     `<button class="config-toggle${config[k] ? ' on' : ''}" onclick="setConfig('${k}')">${labels[k]}</button>`
   ).join('');
-  document.getElementById('configPanel').innerHTML = `
+  setHtmlKeepFocus(document.getElementById('configPanel'), `
     <div class="config-group">
       <div class="config-group-label">Main Card</div>
       <div class="config-toggles">${makeToggles(heroKeys)}</div>
@@ -704,7 +726,7 @@ function renderConfigPanel() {
     <div class="config-group">
       <div class="config-group-label">Sections</div>
       <div class="config-toggles">${makeToggles(sectionKeys)}</div>
-    </div>`;
+    </div>`);
 }
 function toggleConfig() {
   configOpen = !configOpen;
@@ -895,10 +917,9 @@ function render({ data, aqiData }, city) {
   const aqiVal  = aqiData?.current?.us_aqi ?? null;
   const aqiInfo = aqiVal !== null ? aqiLabel(aqiVal) : null;
 
-  // Hourly — find current index
-  const nowHour = nowInTz(tz);
-  const hIdx    = h.time.findIndex(t => parseCityTime(t) >= nowHour);
-  const hStart  = hIdx < 0 ? 0 : hIdx;
+  // Hourly — the hour we are in now is the one before the first future hour
+  const nextIdx = h.time.findIndex(t => parseCityTime(t) > localNow);
+  const hStart  = Math.max(0, nextIdx - 1);
 
   const hourlyHtml = h.time.slice(hStart, hStart + 24).map((t, i) => {
     const idx   = hStart + i;
@@ -980,7 +1001,7 @@ function render({ data, aqiData }, city) {
   }).join('');
 
   // Activity tip
-  const activityHtml = activityTip(c, h, hStart);
+  const activityHtml = activityTip(c, h, hStart + 1); // upcoming hours
 
   // Chart — metric config lookup
   const chartConfigs = {
@@ -1091,7 +1112,9 @@ function render({ data, aqiData }, city) {
     </div>
     <div class="card chart-wrap">${chartHtml}</div>`;
 
-  document.getElementById('content').innerHTML = `
+  const contentEl   = document.getElementById('content');
+  const hourlyScroll = contentEl.querySelector('.hourly-strip')?.scrollLeft || 0;
+  setHtmlKeepFocus(contentEl, `
     <!-- Hero -->
     <div class="card hero">
       <div class="hero-grid">
@@ -1137,7 +1160,9 @@ function render({ data, aqiData }, city) {
     ${sectionHourly}
     ${sectionDaily}
     ${sectionChart}
-  `;
+  `);
+  const strip = contentEl.querySelector('.hourly-strip');
+  if (strip) strip.scrollLeft = hourlyScroll;
 }
 
 // ── Load city ──────────────────────────────────────────────────────────
@@ -1162,6 +1187,21 @@ async function loadCity(city) {
   }
 }
 
+// ── Auto-refresh ───────────────────────────────────────────────────────
+let lastRefreshTry = 0;
+async function refreshIfStale() {
+  if (document.hidden || !activeCity) return;
+  const city = activeCity, seq = loadSeq, now = Date.now();
+  const entry = weatherCache[`${city.lat},${city.lon}`];
+  if (!entry || now - entry.ts < CACHE_MS) return;
+  if (now - lastRefreshTry < CACHE_MS / 2) return; // don't hammer the API after a failure
+  lastRefreshTry = now;
+  try {
+    const fresh = await fetchWeather(city.lat, city.lon, city.tz);
+    if (seq === loadSeq) render(fresh, city);
+  } catch {} // keep showing the last good data and try again later
+}
+
 // ── Saved cities ───────────────────────────────────────────────────────
 function saveCity(city) {
   const existing = savedCities.find(c => sameCoords(c.lat, c.lon, city.lat, city.lon));
@@ -1176,17 +1216,26 @@ function removeCity(lat, lon) {
   renderSavedPills();
   if (activeCity && sameCoords(activeCity.lat, activeCity.lon, lat, lon)) {
     if (savedCities.length) loadCity(savedCities[0]);
+    else showNoCities();
   }
+}
+function showNoCities() {
+  loadSeq++; // ignore any response still on its way
+  activeCity = null;
+  renderSavedPills();
+  document.getElementById('content').innerHTML =
+    `<div class="card"><div class="state-msg">No saved cities. Search for a city or use 📍 My Location to get started.</div></div>`;
 }
 function renderSavedPills() {
   const el = document.getElementById('savedCities');
-  el.innerHTML = savedCities.map((c, idx) => {
+  setHtmlKeepFocus(el, savedCities.map((c, idx) => {
     const active = activeCity ? sameCoords(activeCity.lat, activeCity.lon, c.lat, c.lon) : false;
+    const label = esc([c.name, c.admin1, c.country].filter(Boolean).join(', '));
     return `<div class="city-pill${active?' active':''}" data-idx="${idx}">
-      ${esc(c.name)}${c.admin1 ? ', '+esc(c.admin1) : ''}${c.country ? ', '+esc(c.country) : ''}
-      <span class="city-pill-del" data-del-idx="${idx}">✕</span>
+      <button class="city-pill-name" data-focus="city-${idx}"${active ? ' aria-current="true"' : ''}>${label}</button>
+      <button class="city-pill-del" data-focus="del-${idx}" data-del-idx="${idx}" aria-label="Remove ${label}">✕</button>
     </div>`;
-  }).join('');
+  }).join(''));
   el.querySelectorAll('.city-pill').forEach(pill => {
     pill.addEventListener('click', () => {
       const c = savedCities[+pill.dataset.idx];
@@ -1204,11 +1253,14 @@ function renderSavedPills() {
 
 // ── Search / autocomplete ──────────────────────────────────────────────
 let searchTimer = null;
+let searchSeq = 0;     // bumped on every edit or pick; older results are ignored
+let searching = false;
 const searchInput = document.getElementById('searchInput');
 const acDiv       = document.getElementById('autocomplete');
 
 searchInput.addEventListener('input', () => {
   clearTimeout(searchTimer);
+  searchSeq++;
   const q = searchInput.value.trim();
   if (q.length < 2) { acDiv.classList.remove('open'); return; }
   searchTimer = setTimeout(() => runAutocomplete(q), 300);
@@ -1222,8 +1274,10 @@ document.addEventListener('click', e => {
 });
 
 async function runAutocomplete(q) {
+  const seq = searchSeq;
   try {
     const results = await geocode(q);
+    if (seq !== searchSeq) return;
     if (!results.length) { acDiv.classList.remove('open'); return; }
     acDiv.innerHTML = results.map((r,i) =>
       `<div class="autocomplete-item" data-idx="${i}">
@@ -1243,6 +1297,8 @@ async function runAutocomplete(q) {
 }
 
 function pickResult(r) {
+  clearTimeout(searchTimer);
+  searchSeq++;
   acDiv.classList.remove('open');
   searchInput.value = '';
   const city = {
@@ -1257,11 +1313,32 @@ function pickResult(r) {
   loadCity(canonicalCity);
 }
 
+function showSearchMessage(text) {
+  acDiv.innerHTML = `<div class="autocomplete-msg" role="status">${esc(text)}</div>`;
+  acDiv.classList.add('open');
+}
+
 async function doSearch() {
   const q = searchInput.value.trim();
-  if (!q) return;
-  const results = await geocode(q);
-  if (results.length) pickResult(results[0]);
+  if (!q || searching) return;
+  clearTimeout(searchTimer);
+  const seq = ++searchSeq;
+  const btn = document.getElementById('searchBtn');
+  searching = true;
+  btn.textContent = '⏳';
+  btn.setAttribute('aria-busy', 'true');
+  try {
+    const results = await geocode(q);
+    if (seq !== searchSeq) return;
+    if (results.length) pickResult(results[0]);
+    else showSearchMessage(`No cities found for “${q}”.`);
+  } catch {
+    if (seq === searchSeq) showSearchMessage('Search failed. Check your connection and try again.');
+  } finally {
+    searching = false;
+    btn.textContent = '🔍';
+    btn.removeAttribute('aria-busy');
+  }
 }
 
 // ── Unit toggle ────────────────────────────────────────────────────────
@@ -1285,7 +1362,7 @@ function setUnit(u) {
   document.getElementById('btnC').classList.toggle('active', unit === 'C');
 
   // Default cities if none saved
-  if (!savedCities.length) {
+  if (!savedCities) {
     savedCities = [
       { name:'New York',    country:'US', lat: 40.7128, lon: -74.0060, tz:'America/New_York'  },
       { name:'London',      country:'GB', lat: 51.5074, lon:  -0.1278, tz:'Europe/London'     },
@@ -1299,8 +1376,11 @@ function setUnit(u) {
     resizeTimer = setTimeout(() => rerenderActiveFromCache(), 180);
   });
 
-  renderSavedPills();
-  loadCity(savedCities[0]);
+  setInterval(refreshIfStale, 60 * 1000);
+  document.addEventListener('visibilitychange', refreshIfStale);
+
+  if (savedCities.length) loadCity(savedCities[0]);
+  else showNoCities();
 })();
 </script>
 </body>
