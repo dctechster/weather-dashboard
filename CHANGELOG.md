@@ -127,6 +127,25 @@ Implementation notes:
 - Expanded state resets when switching cities and auto-collapses if the
   visible forecast-day count becomes smaller than the expanded index.
 
+## 2026-04-01
+
+### Fixed
+
+#### Daily forecast started on yesterday
+The request includes `past_days=1`, so the first daily entry is yesterday, but the forecast
+labelled it "Today". Every row was therefore one day behind. The list now starts at today's
+date.
+
+Implementation notes:
+- `render()` finds today's date in `daily.time` and offsets all daily values by its index
+  (`dStart`).
+- The number of days shown is capped at the days available from today onward.
+
+#### Wrong weekday names in the daily forecast
+Weekday names were converted between the browser's and the city's timezones, which could
+shift them by a day when the two were far apart. `formatDay()` now reads the weekday
+directly from the date in the API response, with no timezone conversion.
+
 ## 2026-03-21 (2)
 
 ### Added
