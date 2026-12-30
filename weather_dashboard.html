@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Weather Dashboard</title>
 <link rel="icon" type="image/svg+xml" href="weather-icon.svg">
-<link rel="apple-touch-icon" href="weather-icon.svg">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#37474f">
+<meta name="apple-mobile-web-app-title" content="Weather">
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -333,7 +336,13 @@
   .chart-header { flex-wrap: wrap; gap: 8px; }
   .chart-header-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
+  /* Easier to tap on touch screens */
+  @media (pointer: coarse) {
+    .city-pill-del { padding: 9px; margin: -7px -9px -7px -5px; }
+  }
+
   @media (max-width: 600px) {
+    .search-wrap input { font-size: 16px; } /* iOS zooms in on smaller inputs */
     .hero-temp { font-size: 4rem; letter-spacing: -2px; }
     .hero-icon { font-size: 5rem; }
     .hero-grid { grid-template-columns: 1fr; }
@@ -566,7 +575,10 @@ async function fetchWeather(lat, lon, tz) {
   const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}` +
     `&current=us_aqi,pm2_5,pm10&timezone=${encodeURIComponent(tz)}`;
 
-  const [wxRes, aqRes] = await Promise.all([fetch(wxUrl), fetch(aqUrl).catch(()=>null)]);
+  const [wxRes, aqRes] = await Promise.all([
+    fetch(wxUrl).catch(() => { throw new Error('No connection to the weather service. It will load when you are back online.'); }),
+    fetch(aqUrl).catch(()=>null)
+  ]);
   const data    = await wxRes.json().catch(()=>null);
   // Throw before caching, so a failed request can be retried straight away
   if (!wxRes.ok || !data?.current) throw new Error(data?.reason || `Weather service error (HTTP ${wxRes.status})`);
@@ -579,7 +591,9 @@ async function fetchWeather(lat, lon, tz) {
 
 // ── SVG Chart ──────────────────────────────────────────────────────────
 function buildChart(hours, values, tz, mode = 'forecast', labelFn = v => `${toDisplay(v)}°`) {
-  const W = 1000, H = 120, pad = 36;
+  // Match the drawing width to the screen, so labels stay readable on phones
+  const appWidth = document.querySelector('.app').clientWidth;
+  const W = Math.max(240, Math.min(1000, appWidth - 74)), H = 120, pad = 36;
   const now = nowInTz(tz);
   const nowIdx = hours.findIndex(h => parseCityTime(h) >= now);
   let slice;
@@ -605,8 +619,8 @@ function buildChart(hours, values, tz, mode = 'forecast', labelFn = v => `${toDi
     slice.values.map((v,i) => `L${xOf(i)},${yOf(v)}`).join(' ') +
     ` L${xOf(n-1)},${H} L${xOf(0)},${H} Z`;
 
-  // Pick ~6 label positions
-  const step = Math.max(1, Math.round(n/6));
+  // Pick ~6 label positions (~4 on narrow screens)
+  const step = Math.max(1, Math.round(n / (W < 500 ? 4 : 6)));
   const labels = slice.hours
     .map((h,i) => ({ i, label: formatHour(h), value: slice.values[i] }))
     .filter((_,i) => i % step === 0 || i === n-1);
@@ -1166,9 +1180,11 @@ function render({ data, aqiData }, city) {
 }
 
 // ── Load city ──────────────────────────────────────────────────────────
+let loadFailed = false; // the active city's last load failed; retried by refreshIfStale()
 let loadSeq = 0; // identifies the latest loadCity() call; older responses are ignored
 async function loadCity(city) {
   const seq = ++loadSeq;
+  loadFailed = false;
   activeCity = city;
   expandedDailyIdx = null;
   renderSavedPills();
@@ -1182,6 +1198,7 @@ async function loadCity(city) {
     render(entry, city);
   } catch(e) {
     if (seq !== loadSeq) return;
+    loadFailed = true;
     document.getElementById('content').innerHTML =
       `<div class="card"><div class="state-msg">⚠️ Could not load weather data.<br><small>${esc(e.message)}</small></div></div>`;
   }
@@ -1193,7 +1210,7 @@ async function refreshIfStale() {
   if (document.hidden || !activeCity) return;
   const city = activeCity, seq = loadSeq, now = Date.now();
   const entry = weatherCache[`${city.lat},${city.lon}`];
-  if (!entry || now - entry.ts < CACHE_MS) return;
+  if (entry ? now - entry.ts < CACHE_MS : !loadFailed) return;
   if (now - lastRefreshTry < CACHE_MS / 2) return; // don't hammer the API after a failure
   lastRefreshTry = now;
   try {
@@ -1378,6 +1395,15 @@ function setUnit(u) {
 
   setInterval(refreshIfStale, 60 * 1000);
   document.addEventListener('visibilitychange', refreshIfStale);
+  window.addEventListener('online', () => {
+    if (activeCity && loadFailed) loadCity(activeCity);
+    else refreshIfStale();
+  });
+
+  // Offline support and installing need a web address; opened as a local file, the app works without them
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('service-worker.js').catch(() => {});
+  }
 
   if (savedCities.length) loadCity(savedCities[0]);
   else showNoCities();
