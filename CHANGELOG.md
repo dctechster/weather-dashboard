@@ -1,36 +1,85 @@
 # Weather Dashboard — Changelog
 
-## 2026-12-30 (2)
+## 2026-12-29 (2)
 
 ### Added
 
-- **Auto-refresh:** the active city refreshes once its data is 10 minutes old, while the tab
-  is visible. If a refresh fails, the last good data stays on screen.
-- **Search feedback (#6):** the search button shows progress, and a message appears when
-  nothing is found or the request fails.
-- **Keyboard access:** city pills and their remove buttons can be reached by keyboard, and
-  focus is kept when the page re-renders.
+#### Automatic refresh
+The active city now refreshes once its data is 10 minutes old, as the footer already
+promised. It only refreshes while the tab is visible, and catches up when you return to it.
+If a refresh fails, the last good data stays on screen and it retries after about 5 minutes.
+
+Implementation notes:
+- Added `refreshIfStale()`, run every minute and on `visibilitychange`.
+- `render()` keeps the hourly strip's scroll position.
+
+#### #6 — Search feedback
+The search button shows ⏳ while a search is running. A message now appears when no city is
+found or the request fails, where previously nothing happened.
+
+Implementation notes:
+- Added `showSearchMessage(text)`, shown in the autocomplete dropdown.
+- `geocode()` now throws on HTTP errors.
+- `searchSeq` discards results for text that has since been edited.
+
+#### Keyboard access
+City pills and their remove buttons can be reached and used by keyboard. Expanding a day or
+changing a setting no longer loses keyboard focus.
+
+Implementation notes:
+- Pill names and remove controls are now `<button>` elements.
+- Added `setHtmlKeepFocus(el, html)`, used by `render()`, `renderConfigPanel()` and
+  `renderSavedPills()`.
+- Added labels for screen readers to the search box, search button and remove buttons.
 
 ### Fixed
 
-- **Hourly "Now":** shows the current hour instead of the next one.
-- **Removing the last city:** shows an empty state, and the defaults no longer return on reload.
-- **Corrupted saved settings:** unreadable values are ignored instead of stopping the app.
-- **My Location timezone:** falls back to the browser's timezone, not UTC, if the lookup fails.
+#### Hourly "Now" showed the next hour
+At 12:20 the first item was the 1 PM forecast. It is now the 12 PM forecast.
 
-## 2026-12-30
+#### Removing the last city
+The removed city's weather stayed on screen, and the default cities came back on reload.
+An empty state is now shown and kept, through `showNoCities()`.
+
+#### Corrupted saved settings stopped the app loading
+Unreadable `localStorage` values are now ignored, through `readStored(key)`.
+
+#### My Location could save the wrong timezone
+If the weather lookup failed, the city was saved as UTC. It now falls back to the browser's
+timezone. Cities already saved with the wrong timezone must be removed and added again.
+
+## 2026-12-29 (1)
 
 ### Fixed
 
-- **City times:** API times are already city-local but were converted again, giving wrong
-  clocks, sunrise/sunset, hourly labels and "Today" outside the browser's timezone.
-- **Night background on clear days:** the background and main card used yesterday's
-  sunrise/sunset; they now use today's.
-- **Failed requests cached:** error responses are no longer cached for 10 minutes, and the
-  API's reason is shown.
-- **City switching race:** a slow response can no longer overwrite a newer selection.
-- **Autocomplete escaping:** city names from the geocoding API are now HTML-escaped.
-- **Autocomplete in snow theme:** suggestions are readable again.
+#### Wrong times for cities in other timezones
+API times are already city-local but were converted a second time. This gave wrong clocks,
+sunrise/sunset times, hourly labels and "Today" for any city outside the browser's timezone.
+
+Implementation notes:
+- City times are held as wall-clock values in a Date's UTC fields and formatted with
+  `timeZone: 'UTC'`, so the browser's timezone has no effect.
+- Added `parseCityTime(isoStr)` and `formatTime(isoStr)`; rewrote `nowInTz(tz)`.
+
+#### Night background on clear days
+The request includes `past_days=1`, so index 0 of the daily data is yesterday. The background
+and the main card's sunrise/sunset used it; they now use today's index.
+
+#### Failed weather requests were cached
+An error response was cached for 10 minutes as if it were weather, so retrying did nothing.
+`fetchWeather()` now throws before caching, and the page shows the API's reason.
+
+#### Wrong city shown after switching quickly
+A slow response could overwrite a newer selection. `loadSeq` now identifies the latest
+`loadCity()` call, and older responses are ignored.
+
+#### XSS: unescaped text in autocomplete and error messages
+Applied `esc()` to the city, region and country names in search suggestions, and to the
+error text in `loadCity()`. These were missed by #1.
+
+#### Unreadable search suggestions in the snow theme
+The dropdown is always dark, but inherited the snow theme's dark text. It now always uses
+light text.
 
 ## 2026-04-10 (4)
 
