@@ -1,5 +1,23 @@
 # Weather Dashboard — Changelog
 
+## 2026-12-30 (2)
+
+### Added
+
+- **Auto-refresh:** the active city refreshes once its data is 10 minutes old, while the tab
+  is visible. If a refresh fails, the last good data stays on screen.
+- **Search feedback (#6):** the search button shows progress, and a message appears when
+  nothing is found or the request fails.
+- **Keyboard access:** city pills and their remove buttons can be reached by keyboard, and
+  focus is kept when the page re-renders.
+
+### Fixed
+
+- **Hourly "Now":** shows the current hour instead of the next one.
+- **Removing the last city:** shows an empty state, and the defaults no longer return on reload.
+- **Corrupted saved settings:** unreadable values are ignored instead of stopping the app.
+- **My Location timezone:** falls back to the browser's timezone, not UTC, if the lookup fails.
+
 ## 2026-12-30
 
 ### Fixed
